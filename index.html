@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Grease Flow Meter Dashboard</title>
+
+<style>
+body{margin:0;font-family:Arial;background:#f4f6f9}
+header{background:#1e40af;color:white;padding:16px 28px;font-size:18px}
+.page{display:none;padding:30px}
+
+.card{background:white;padding:20px;border-radius:12px;
+box-shadow:0 8px 18px rgba(0,0,0,.06);margin-bottom:20px}
+
+button{padding:10px 16px;border:none;border-radius:8px;
+background:#2563eb;color:white;font-weight:600;cursor:pointer}
+
+input{padding:8px;margin-top:6px;width:120px}
+
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px}
+
+.value{font-size:22px;font-weight:700}
+
+.badge{padding:6px 14px;border-radius:20px;color:white;font-weight:600}
+.ok{background:#16a34a}
+.warn{background:#f59e0b}
+.bad{background:#dc2626}
+
+.alert{background:#fff3cd;padding:14px;border-radius:10px;font-weight:600}
+
+canvas{width:100%;height:160px}
+</style>
+</head>
+
+<body>
+
+<header>Grease Flow Meter – ESP32 Mode</header>
+
+<!-- LOGIN -->
+<div id="loginPage" class="page">
+  <div class="card" style="max-width:360px;margin:auto">
+    <h3>Login</h3>
+    <input id="username" placeholder="Username"><br>
+    <input id="password" type="password" placeholder="Password"><br><br>
+    <button onclick="login()">Login</button>
+    <div id="error"></div>
+  </div>
+</div>
+
+<!-- MODE SELECTION -->
+<div id="modePage" class="page">
+  <div class="card">
+    <h3>Select Mode</h3>
+    <button onclick="setMode('default')">Default Mode</button>
+    <button onclick="setMode('custom')">Custom Mode</button>
+  </div>
+
+  <div id="customSettings" class="card" style="display:none">
+    <h4>Custom Mode (Minutes)</h4>
+    Start after (min):
+    <input type="number" id="startDelay" value="0"><br><br>
+    Run duration (min):
+    <input type="number" id="runDuration" value="5"><br><br>
+    <button onclick="startCustom()">Start</button>
+  </div>
+</div>
+
+<!-- DASHBOARD -->
+<div id="dashPage" class="page">
+
+  <div id="maintAlert" class="alert" style="display:none">
+    ⚠ System stopped – Maintenance threshold reached
+  </div>
+
+  <div class="cards">
+    <div class="card">Flow Rate<div class="value"><span id="flowVal">0</span> ml/min</div></div>
+    <div class="card">Total Grease<div class="value"><span id="totalVal">0</span> ml</div></div>
+    <div class="card">Pressure<div class="value"><span id="pressureVal">0</span> bar</div></div>
+    <div class="card">Temperature<div class="value"><span id="tempVal">0</span> °C</div></div>
+    <div class="card">Status<br><span id="status" class="badge ok">Idle</span></div>
+  </div>
+
+  <div class="card">
+    <h4>Flow vs Time</h4>
+    <canvas id="flowChart" width="800" height="160"></canvas>
+  </div>
+
+  <div class="card">
+    <h4>Pressure vs Time</h4>
+    <canvas id="pressureChart" width="800" height="160"></canvas>
+  </div>
+
+</div>
+
+<script>
+window.onload = () => {
+
+  /* CONFIG */
+  const MAINT_THRESHOLD = 100; // ml
+  let mode = "";
+  let running = false;
+  let totalGrease = 0;
+
+  /* ELEMENTS */
+  const flowEl = document.getElementById("flowVal");
+  const totalEl = document.getElementById("totalVal");
+  const pressureEl = document.getElementById("pressureVal");
+  const tempEl = document.getElementById("tempVal");
+  const statusEl = document.getElementById("status");
+  const alertEl = document.getElementById("maintAlert");
+
+  const fctx = flowChart.getContext("2d");
+  const pctx = pressureChart.getContext("2d");
+
+  let flowData=[], pressureData=[];
+
+  /* NAVIGATION */
+  loginPage.style.display="block";
+
+  window.login = () => {
+    if(username.value==="admin" && password.value==="admin123"){
+      loginPage.style.display="none";
+      modePage.style.display="block";
+    } else error.innerText="Invalid login";
+  };
+
+  window.setMode = m => {
+    mode = m;
+    if(m==="default"){
+      modePage.style.display="none";
+      dashPage.style.display="block";
+      startSystem(0, Infinity);
+    } else {
+      customSettings.style.display="block";
+    }
+  };
+
+  window.startCustom = () => {
+    const delayMin = Number(startDelay.value);
+    const runMin = Number(runDuration.value);
+    modePage.style.display="none";
+    dashPage.style.display="block";
+    startSystem(delayMin*60, runMin*60);
+  };
+
+  /* DRAW */
+  function draw(ctx,data,max){
+    ctx.clearRect(0,0,800,160);
+    ctx.beginPath(); ctx.moveTo(0,160);
+    data.forEach((v,i)=>ctx.lineTo(i*(800/30),160-(v/max)*140));
+    ctx.strokeStyle="#2563eb";
+    ctx.lineWidth=2;
+    ctx.stroke();
+  }
+
+  /* MAIN LOOP */
+  function startSystem(startDelaySec, runSec){
+    statusEl.innerText="Waiting";
+    setTimeout(()=>{
+      running=true;
+      statusEl.innerText="Running";
+      const startTime=Date.now();
+
+      const timer=setInterval(()=>{
+        if(!running) return;
+
+        if((Date.now()-startTime)/1000 > runSec){
+          running=false;
+          statusEl.innerText="Stopped (Time)";
+          return;
+        }
+
+        let flow = 10 + Math.random()*15;
+        let pressure = 2 + Math.random()*1.5;
+        let temp = 30 + Math.random()*6;
+
+        totalGrease += flow/60;
+
+        flowEl.innerText = flow.toFixed(2);
+        pressureEl.innerText = pressure.toFixed(2);
+        tempEl.innerText = temp.toFixed(1);
+        totalEl.innerText = totalGrease.toFixed(2);
+
+        flowData.push(flow);
+        pressureData.push(pressure);
+        if(flowData.length>30){flowData.shift();pressureData.shift();}
+
+        draw(fctx,flowData,50);
+        draw(pctx,pressureData,5);
+
+        if(totalGrease >= MAINT_THRESHOLD){
+          running=false;
+          alertEl.style.display="block";
+          statusEl.innerText="Stopped (Maintenance)";
+          statusEl.className="badge warn";
+          clearInterval(timer);
+        }
+
+      },1000);
+
+    }, startDelaySec*1000);
+  }
+};
+</script>
+
+</body>
+</html>
